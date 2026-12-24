@@ -1,0 +1,400 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<meta name="theme-color" content="#0b101a">
+<title>Second Bloom · Pixel art</title>
+<style>
+*{box-sizing:border-box}
+body{margin:0;display:grid;place-items:center;height:100vh;height:100dvh;background:#090e16;overflow:hidden}
+canvas{width:min(100vw,56.25vh);width:min(100vw,56.25dvh);height:auto;image-rendering:pixelated;cursor:pointer;box-shadow:0 0 120px #1c293986;outline-offset:-3px;touch-action:manipulation}
+canvas:focus-visible{outline:2px solid #ffe8bf}
+</style></head>
+<body><canvas tabindex="0" role="button" aria-label="Second Bloom. Wildflowers sway in the sunlight on old stone steps. Pause or play the animation." title="Click to pause or play · F for fullscreen"></canvas>
+<script>
+// Second Bloom | Pixel study in late afternoon light.
+// Coordinates are in a 270 x 480 pixel grid. Every clock is periodic over 10 s.
+function secondBloom(canvas){
+ const W=270,H=480,N=W*H,T=10,TAU=Math.PI*2;
+ canvas.width=W;canvas.height=H;
+ const c=canvas.getContext('2d',{alpha:false}), image=c.createImageData(W,H),out=image.data;
+ const {sin,cos,sqrt,abs,floor,round,max,min,pow}=Math;
+ const clamp=x=>max(0,min(1,x)),ease=x=>(x=clamp(x),x*x*(3-2*x)),sq=x=>x*x;
+ let seed=193820;
+ function rng(){seed=(Math.imul(1664525,seed)+1013904223)>>>0;return seed/4294967296}
+ const r=(a,b)=>a+rng()*(b-a), pick=a=>a[floor(rng()*a.length)];
+ const noise=new Float32Array(65536).map(()=>rng()*2-1);
+ function n(x,y){
+   let i=floor(x),j=floor(y),u=ease(x-i),v=ease(y-j),a=(i&255)+((j&255)<<8),b=((i+1)&255)+((j&255)<<8);
+   return (noise[a]*(1-u)+noise[b]*u)*(1-v)+(noise[(a+256)&65535]*(1-u)+noise[(b+256)&65535]*u)*v
+ }
+ const colors=[];
+ function ramp(d,l){
+   const lo=d.split(' '),hi=l.split(' '),first=colors.length;
+   for(let i=0;i<lo.length;i++){
+     let a=parseInt(lo[i],16),b=parseInt(hi[i],16);
+     colors.push([a>>16,a>>8&255,a&255,b>>16,b>>8&255,b&255]);
+   }
+   return first
+ }
+ const rock=ramp('14172a 1c2236 242d44 2d3952 364563 445674 526782 657e95 879daf aabfca','483639 71514a 996f5b b18a70 c9a48b e5c3a4 f6dcb8 ffeac9 fff2db fff8dc'),
+ soil=ramp('080d18 0c1422 131e29 1d272f 32343a 474244','251925 36212a 51322b 704637 945d38 b27c40'),
+ green=ramp('081424 0b202b 102f35 14433f 1b5551 297165 469477 68b298 98cfb2','263328 354122 36542b 51762a 799a36 a3c050 daea74 f5ff95 ffffd3'),
+ moss=ramp('0a1920 132d2a 1c3c37 2e5147 496954 769168','3c3f22 536027 7b852f 9ca548 c9c563 f6dc87'),
+ ivory=ramp('3e505e 61888c 8cb1ba afced1 d3e3e0 edf7ef fffcff','bd7643 e59948 ffc055 ffd997 fff4c1 fffff0 ffffff');
+ let tile=new Uint8Array(N),base=tile,shade=new Float32Array(N),local=new Float32Array(N),groundLight=new Float32Array(N).fill(1);
+ function dot(x,y,col){x=round(x);y=round(y);if(x>=0&&y>=0&&x<W&&y<H)tile[x+W*y]=col}
+ function line(x,y,u,v,col){
+   let len=max(1,Math.ceil(max(abs(u-x),abs(v-y))));
+   for(let k=0;k<=len;k++)dot(x+(u-x)*k/len,y+(v-y)*k/len,col)
+ }
+ function blob(x,y,w,h,col){
+   for(let j=Math.ceil(y-h);j<=y+h;j++){
+     let span=w*sqrt(max(0,1-sq((j-y)/h)));
+     for(let i=Math.ceil(x-span);i<=x+span;i++)dot(i,j,col)
+   }
+ }
+ function poly(points,col){
+   let y0=H,y1=0;
+   for(let [x,y] of points){y0=min(y,y0);y1=max(y,y1)}
+   for(let y=max(0,Math.ceil(y0));y<=min(y1,H-1);y++){
+     let xs=[];
+     for(let k=0;k<points.length;k++){
+       let [a,b]=points[k],[u,v]=points[(k+1)%points.length];
+       if((b<=y)!=(v<=y))xs.push(a+(u-a)*(y-b)/(v-b))
+     }
+     xs.sort((a,b)=>a-b);
+     for(let k=0;k<xs.length-1;k+=2)for(let x=Math.ceil(xs[k]);x<=xs[k+1];x++)dot(x,y,col)
+   }
+ }
+ // The cracks and chipped edges are geometry, independent of the shifting canopy.
+ for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+   let a=n(x/8,y/6)+n(x/3,y/2)*.65+r(-.6,.6);
+   base[x+W*y]=a>.27?moss+max(0,floor(a*2)):soil+max(0,round(a*1.6+1.4));
+ }
+ function slab(points,thick,val,tilt=0){
+   const edges=[];
+   for(let i=0;i<points.length;i++){
+     const [x,y]=points[i],[u,v]=points[(i+1)%points.length],l=Math.hypot(u-x,v-y);
+     const count=Math.ceil(l/3);
+     for(let k=0;k<count;k++){
+       let q=k/count,chip=k?r(-.85,.85)+(rng()<.095?r(-1.4,2):0):0;
+       edges.push([round(x+(u-x)*q+chip*(v-y)/l),round(y+(v-y)*q-chip*(u-x)/l)])
+     }
+   }
+   let mask=new Uint8Array(N);tile=mask;
+   for(let j=thick;j>0;j-=2)poly(edges.map(([x,y])=>[x+round(tilt*j),y+j]),1);
+   poly(edges,2);tile=base;
+   let off=r(0,600);
+   for(let y=0;y<H;y++)for(let x=0;x<W;x++){
+     let i=x+y*W;if(!mask[i])continue;
+     let side=mask[i]===1;
+     let X=x+off,Y=y+x*.15;
+     let f=n(X/23,Y/17)*.65+n(X/8,Y/5)*.46+n(X/3,Y/2)*.37+r(-.28,.28);
+     let vein=n(X/35,Y/22)+.22*n(X/8,Y/7)+.05*n(X/2,Y/3);
+     if(abs(vein)<.024)f+=.6;
+     if(rng()<.026)f+=r(-1.3,1.3);
+     if(side){
+       let a=mask[i-W]===2||mask[i-2*W]===2;
+       let b=mask[i+4*W]!==1||!mask[i+9*W];
+       base[i]=rock+max(0,min(5,floor(1.6+f*1.6+(a?.68:0)-(b?.9:0))));
+       if(f<-.59||b&&f<.2)base[i]=soil+(f<-.85?0:1);
+       groundLight[i]=a?.67:.38;
+     }else{
+       let e=mask[i+W]!==2||mask[i+1]!==2, rim=e||mask[i+2*W]!==2||mask[i-1]!==2;
+       let k=val+f+(rim?.48:0)+(e&&rng()<.74?1.25:0);
+       if(mask[i-W]!==2&&!rim)k-=.5;
+       base[i]=rock+max(0,min(9,round(k)));
+       groundLight[i]=e?1.14:1;
+     }
+   }
+ }
+ slab([[-16,-40],[297,-30],[290,29],[244,34],[173,27],[88,24],[-5,36]],16,1.65);
+ slab([[9,42],[80,31],[166,35],[211,44],[173,67],[138,63],[46,48]],39,4.3,.06);
+ slab([[176,68],[216,45],[287,56],[284,89],[198,77]],39,4.05,.13);
+ slab([[-20,113],[30,103],[88,101],[156,124],[122,149],[113,150],[8,124]],43,4.85,-.06);
+ slab([[125,151],[165,125],[225,129],[251,143],[205,171],[193,172],[139,158]],46,5.05,-.04);
+ slab([[211,173],[257,145],[294,148],[294,200],[250,188]],44,4.6,.12);
+ slab([[-17,192],[25,181],[91,200],[53,222],[17,229],[-22,207]],10,3.85);
+ slab([[62,224],[98,202],[181,221],[225,243],[175,272],[117,255]],12,4.5);
+ slab([[187,270],[232,242],[300,258],[305,319],[258,304]],12,3.7);
+ slab([[-16,246],[45,233],[93,249],[123,283],[69,304],[-18,331]],14,4.35);
+ slab([[28,337],[37,326],[94,304],[162,280],[176,278],[226,300],[264,324],[261,331],[160,373],[79,408],[67,405],[36,363]],15,5.3,.19);
+ slab([[219,358],[285,329],[318,463],[271,433],[226,383]],14,5.2);
+ slab([[76,443],[174,393],[205,388],[291,463],[295,507],[112,515]],18,4.45);
+ function fissure(points,depth=1){
+   for(let k=1;k<points.length;k++){
+     let [x,y]=points[k-1],[u,v]=points[k],count=Math.ceil(Math.hypot(x-u,y-v)/3);
+     for(let j=1;j<=count;j++){
+       let a=round(x+(u-x)/(count-j+1)+r(-.75,.75)),b=round(y+(v-y)/(count-j+1)+r(-.6,.6));
+       if(rng()<.46)line(x,y+1,a,b+1,rock+6);
+       line(x,y,a,b,rock+depth+round(rng()));x=a;y=b;
+     }
+   }
+ }
+ fissure([[2,264],[34,275],[51,273],[74,278],[88,272],[104,272]]);
+ fissure([[50,272],[48,267],[38,260]],3);
+ fissure([[123,389],[141,372],[140,367],[150,358],[157,355]],2);
+ fissure([[142,371],[126,366],[108,367],[95,356]],3);
+ fissure([[231,301],[217,307],[207,307],[202,312]],2);
+ fissure([[37,326],[54,334],[66,333]],3);
+ fissure([[132,145],[155,147],[167,139]],3);
+ fissure([[97,118],[92,124],[70,127],[67,135]],2);
+ fissure([[85,456],[108,457],[116,452],[139,451]],2);
+ // Soft round moss cushions, rubble, and creeping ground cover
+ function cushion(x,y,w,h){
+   blob(x,y+1,w+1,h,soil+1);
+   for(let j=0;j<w*h*1.3;j++){
+     let a=r(0,TAU),d=sqrt(rng()),u=w*d*cos(a),v=h*d*sin(a);
+     dot(x+u,y+v,moss+floor(5*clamp(.53-v/h*.29-d*.12+r(-.35,.35))));
+   }
+ }
+ const seams=[[-3,334,122,285],[18,229,117,277],[77,419,252,344],[169,273,287,325],[207,169,255,141],[115,152,166,122],[18,97,119,109],[98,33,272,39],[30,435,107,434],[231,240,278,262],[20,185,123,205]];
+ for(let [x,y,u,v] of seams)for(let j=0;j<Math.hypot(x-u,y-v)*.48;j++){
+   let t=rng(),a=x+t*(u-x)+r(-4,4),b=y+t*(v-y)+r(-3,3);
+   if(rng()<.26)cushion(a,b,r(1.7,5),r(1,3));
+   else{blob(a,b,1.7,1.1,soil+1);dot(a,b-1,pick([soil+4,moss+3,rock+5]))}
+ }
+ function creeper(x,y,size){
+   for(let j=0;j<5;j++){
+     let a=j*1.25+r(-.4,.4),l=size*r(.6,1.2),u=x+cos(a)*l,v=y+sin(a)*l*.7;
+     blob(u,v+1,l*.61,l*.44,green);
+     blob(u,v,l*.55,l*.4,green+pick([1,2,3,4]));
+     line(u-l*.28,v-l*.2,u,v-l*.3,green+pick([4,5]));
+     line(x,y,u,v,green+2)
+   }
+ }
+ for(let [x,y,s] of [[201,378,5],[51,235,3],[95,279,4],[190,274,3],[197,276,3],[218,398,5],[74,411,5],[175,381,4],[117,399,5],[14,146,8],[16,164,6],[22,94,5],[53,37,6],[67,31,4],[202,31,6],[226,47,3],[248,128,6],[262,123,6],[160,123,4],[61,221,5],[32,231,5],[238,253,6],[251,247,9],[262,262,7],[27,326,7],[11,340,8],[2,373,5],[15,423,10],[50,435,11],[52,411,6],[64,451,7],[30,466,9],[185,387,4],[226,390,4],[268,432,6],[206,219,4]])creeper(x,y,s);
+
+ const frame=new Uint8Array(N),shadow=new Uint8Array(N),zMap=new Float32Array(N),bloom=new Float32Array(N);
+ let clock=0,wind=0,motion=0;
+ function puff(x,y,rad,amount){
+   let r2=rad*rad;
+   for(let b=max(0,floor(y-rad));b<min(H,y+rad);b++)for(let a=max(0,floor(x-rad));a<min(W,x+rad);a++){
+     let d=1-((a-x)**2+(b-y)**2)/r2;
+     if(d>0)bloom[a+b*W]+=amount*d*d*d
+   }
+ }
+ // Positive h stands above the pavement. A shadow shares the stem's
+ // lateral deflection but projects in the opposite vertical direction.
+ function ink(x,y,h,col,opacity=1,casts=true){
+   let bx=round(x),by=round(y-h);
+   if(bx>=0&&bx<W&&by>=0&&by<H){
+     let i=bx+by*W;frame[i]=col;zMap[i]=h+1
+   }
+   if(!casts)return;
+   let sx=round(x+h*.105),sy=round(y+h*.59);
+   if(sx>=0&&sx<W&&sy>=0&&sy<H){
+     let k=sx+sy*W;shadow[k]=max(shadow[k],opacity*(233-h*.825))
+   }
+ }
+ function stroke(a,b,col,opacity=1){
+   let steps=Math.ceil(max(abs(b[0]-a[0]),abs(b[1]-a[1])+abs(b[2]-a[2]),1));
+   for(let i=0;i<=steps;i++){
+     let t=i/steps;
+     ink(a[0]+(b[0]-a[0])*t,a[1]+(b[1]-a[1])*t,a[2]+(b[2]-a[2])*t,col,opacity)
+   }
+ }
+ function breeze(x,y,phase){
+   return wind+2.1*sin(clock*4+phase+x*.032+y*.01)+1.4*sin(clock*7+phase+x*.052)
+ }
+ // Tapered, folded leaves with wind drag increasing out to the tip.
+ function leaf(x,y,h,dx,dh,w,tone,phase,grass=false){
+   let l=Math.hypot(dx,dh),steps=Math.ceil(l*1.5)+2,drag=breeze(x,y,phase)*l*.026;
+   let arc=grass?l*.28:l*.18;
+   for(let i=0;i<=steps;i++){
+     let t=i/steps,a=sin(t*Math.PI),wd=w*pow(max(0,a),grass?.65:.86)*(grass?1.08-t*.64:1);
+     let u=x+t*dx+drag*t*t,v=h+t*dh+arc*a;
+     for(let j=-round(wd);j<=round(wd);j++){
+       let shadeIndex=tone+floor(t*2.25)+(j<0?1:0)+(j===0&&w>=2&&t<.86?2:0)-(j>0?1:0);
+       ink(u+j*dh/l,y,v-j*dx/l,green+max(0,min(8,shadeIndex)),.94);
+     }
+   }
+ }
+ function crown(x,y,h,size,angle,openness,bright){
+   size*=bright?1.37:1.15;
+   let k=bright?ivory+5:ivory+3;
+   const tip=(dx,dy,col)=>ink(x+dx*cos(angle)-dy*sin(angle),y-dy*.14,h-dy*1.14-dx*sin(angle),col);
+   // Individual petals in a tilted cup, open to the sky
+   for(let i=0;i<6;i++){
+     let a=i*TAU/6+.28,l=(.86+.14*sin(i*5+angle))*size;
+     let dx=l*cos(a),dy=l*(sin(a)*(openness+.21)-.26);
+     for(let j=0;j<=16;j++){
+       let t=j/16,width=sin(t*2.99)*l*.195;
+       for(let b=-width;b<=width+.1;b+=.42){
+         let xx=dx*t-b*sin(a),yy=dy*t+b*cos(a);
+         tip(xx,yy,t<.33?ivory+3:yy<0?k+(j>8?1:0):j<12?k-2:k-1)
+       }
+     }
+   }
+   tip(-1,.25,ivory+1);tip(0,0,ivory+2);tip(0,1,ivory+1);tip(1,1,ivory+1);
+   if(size>4){tip(1,0,ivory+2);tip(-.6,-.8,ivory+3)}
+   if(bright)puff(x,y-h,size*2.55,.35)
+ }
+ function sprig(x,y,dx,height,size,phase,angle,open,bright=true,branch=true){
+   let m=height/80,b=breeze(x,y,phase)*m;
+   let at=t=>[x+dx*(t*.49+t*t*.51)+b*t*t*(1.28-.28*t)+m*sin(t*3.14)*sin(phase)*3,y,height*t-(b*dx*.008+b*b*.006)*t*t];
+   let last=at(0);
+   for(let j=1;j<=14;j++){
+     let p=at(j/14);
+     stroke(last,p,green+(j>10?6:j>5?5:3),.93);last=p
+   }
+   let scale=min(1,height/43);
+   for(let i=0;i<3;i++){
+     let t=.23+i*.19+.03*cos(i+phase),[u,v,h]=at(t),dir=(i%2?1:-1)*(phase>3?1:-1);
+     leaf(u,v,h,dir*(8-i)*scale,(7-i*.8)*scale,i<2?1.5:.77,3+i*.55|0,phase);
+     if(branch&&i===2&&phase<3.3){
+       let end=[u-dir*8*scale+b*.37,v,h+height*.18];
+       stroke([u,v,h],end,green+5);
+       stroke(end,[end[0]-dir,end[1],end[2]+2],green+7);
+       ink(end[0],v,end[2]+2,ivory+4)
+     }
+   }
+   let [a,v,h]=last;
+   ink(a-1,v,h-1,green+6);ink(a+1,v,h-1,green+5);
+   crown(a,v,h,size,angle+b*.021+.075*sin(4*clock+phase),open,bright);
+ }
+ function tuft(x,y,long,count,grass,tone){
+   for(let i=0;i<count;i++){
+     let a=r(-1.48,1.48),l=r(.39,1.1)*long;
+     leaf(x+r(-2,2),y+r(-2,2),0,sin(a)*l,cos(a)*l*(grass?1:.72),grass?r(.25,1):r(1.25,3.6),tone+floor(r(-1,2)),r(0,6),grass)
+   }
+ }
+ function plants(){
+   seed=9682;
+   tuft(45,39,17,9,true,1);tuft(173,41,10,8,true,1);
+   tuft(158,130,18,12,false,2);
+   sprig(160,130,-15,36,3,2.8,-.34,.67,false,false);
+   sprig(161,130,-9,44,2.8,2,.38,.52,false,false);
+   tuft(32,221,19,12,true,2);
+   sprig(50,224,-6,30,2.8,1,.12,.72,false,false);
+   tuft(95,206,34,17,true,2);tuft(107,203,15,11,false,2);
+   sprig(99,203,-12,50,3.4,1.1,-.22,.44,false,false);
+   sprig(102,204,21,41,3.3,3.6,.23,.57,true,false);
+   tuft(243,251,21,10,true,1);sprig(246,250,4,46,3.3,1,.1,.67,false,false);
+   tuft(73,243,18,9,true,2);sprig(79,243,-8,37,2.7,1,-.25,.48,false,false);
+   tuft(204,379,18,21,true,3);tuft(210,378,13,8,false,3);
+   tuft(36,442,33,14,true,1);sprig(34,441,-16,33,4.6,3,-.17,.82,false,false);
+   tuft(85,310,21,9,true,2);
+   sprig(87,311,6,68,2.65,4,.3,.55,true,false);
+   tuft(123,288,29,14,true,2);tuft(166,278,25,16,true,3);
+   // Main flower cluster, from furthest to nearest
+   sprig(165,276,44,45,3.5,1.3,.51,.44,true,false);
+   sprig(148,280,0,76,5.2,4.4,.25,.48);
+   sprig(155,281,22,80,6,3,.12,.65);
+   sprig(132,285,-29,78,5.3,2,-.28,.49);
+   sprig(139,288,-16,71,5.4,2.6,-.13,.78);
+   sprig(140,288,-3,58,4.8,4.7,.48,.51);
+   sprig(152,285,17,55,4.25,3.5,.39,.56,true,false);
+   sprig(125,289,-20,46,3.9,2,-.52,.65,true,false);
+   for(let i=0;i<10;i++)tuft(108+i*6,296-i*2,18+sin(i/3)*6,6,false,i%3+1);
+   tuft(147,289,15,12,false,2);tuft(119,295,13,6,true,3);
+   tuft(136,295,14,6,false,1);
+   leaf(135,295,-1,13,-5,3,2,1);leaf(135,296,0,-9,-7,3,2,3);
+   leaf(155,286,0,17,-4,3,2,2);leaf(122,291,1,-13,5,3,4,4);
+   tuft(183,383,14,10,true,2);tuft(219,388,15,9,true,2);
+   tuft(54,427,26,11,true,2);tuft(14,346,20,7,true,2)
+ }
+
+ const vign=new Float32Array(N),grain=new Float32Array(N),light=new Float32Array(N);
+ for(let i=0;i<N;i++){
+   let x=i%W,y=floor(i/W);
+   vign[i]=clamp((sq((x-135)/186)+sq((y-250)/310))*.33+max(0,60-y)*.006);
+   grain[i]=r(-.038,.038)+((x+y)%2?.018:-.018)
+ }
+ function pool(x,y,w,h){return 1-sq(x/w)-sq(y/h)}
+ function illuminate(){
+   let a=sin(clock)*7+sin(clock*3)*3,b=cos(clock)*4+sin(clock*2)*2;
+   let d=sin(clock*2+1)*7+sin(clock*5)*1.5;
+   for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i++){
+     let X=x+.14*(310-y),Y=y;
+     let large=n((x+a)/29,(y+b)/26),small=n((x+d)/11,(y+a*.6)/10),fine=n((x-2*b)/5,(y+d*.4)/5);
+     let canopy=.47*large+.47*small+.18*fine;
+     let L=max(pool(X-147-a*.5,Y-312-b*.6,69,56),
+        pool(X-132-d,Y-257,47,52),pool(X-174-a,Y-325,55,42),
+        pool(x-164-d*.56,y-149-b*.3,49,24),pool(x-124-a*.4,y-129,33,14),
+        pool(x-141-d*.5,y-55-b*.5,34,17),pool(x-228-d,y-389,32,23),
+        pool(x-107-d,y-235,28,14));
+     let spots=ease((small*.56+large*.43+fine*.22-.4)*3.9);
+     let sub=clamp((L+3.5)*.41)*spots;
+     let pen=ease((L+canopy+.25)*1.12);
+     let sun=max(sub*.81,pen*(.93+.17*small+.19*large)+.055);
+     // The riser shades the back of the lower landing.
+     if(y>185&&y<267)sun*=.12+.88*max(ease((y-200-x*.20)/16),ease((y-246)/20));
+     light[i]=clamp(sun+grain[i]);
+   }
+ }
+ function render(t){
+   clock=(t%T)/T*TAU;
+   wind=6.7*sin(clock+.65)+4.3*sin(clock*2-.72)+2.7*sin(clock*3+1.1);
+   frame.set(base);tile=frame;zMap.fill(0);shadow.fill(0);bloom.fill(0);
+   plants();illuminate();puff(141+wind*.52,264,65,.24+.028*sin(clock*2));puff(148,205,67,.077);
+   // Airborne pollen traces the same wind as the stems.
+   seed=324;
+   for(let j=0;j<46;j++){
+     let q=clock+r(0,6.283), x=round(r(0,W)+15*sin(q)+wind*.8),y=round(r(50,H)+21*cos(q)+4*sin(3*q));
+     let i=x+W*y, v=sq(max(0,sin(q*3)))*(.18+.67*light[i]);
+     if(x<1||x>=W-1||y<1||y>=H-1||v<.018)continue;
+     puff(x,y,5,v*.45);bloom[i]+=v*1.12
+   }
+   for(let y=0,i=0;y<H;y++)for(let x=0;x<W;x++,i++){
+     let m=frame[i],p=colors[m],z=zMap[i],v=vign[i],s=0;
+     let u=light[i];
+     if(z){
+       let j=i+W*min(H-y-1,round(z*.96));
+       u=clamp(u*.42+light[j]*.72+.04);
+       if(y>187&&y<290&&x>82&&x<195)u=max(u,.41+min(.59,z/100));
+     }else{
+       u=clamp(u*groundLight[i]);
+       s=(shadow[i]*.62+((shadow[i-W]||0)+(shadow[i+W]||0)+(shadow[i-1]||0)+(shadow[i+1]||0))*.095)/255;
+       u*=1-s;
+     }
+     let l=round(u*12)/12,ambient=(1-v*.84)*(1-s*.29),warm=bloom[i]+u*u*.131+s*.12;
+     out[4*i]=ambient*(p[0]+(p[3]-p[0])*l)+warm*102;
+     out[4*i+1]=ambient*(p[1]+(p[4]-p[1])*l)+warm*74;
+     out[4*i+2]=ambient*(p[2]+(p[5]-p[2])*l)+warm*41+v*6;
+     out[4*i+3]=255
+   }
+   // Depth of field stays on the pixel grid.
+   const soft=new Uint8ClampedArray(out);
+   for(let y=1;y<H-1;y++){
+     let mix=.82*ease((195-y)/175)+.78*ease((y-376)/104);
+     if(mix<.01)continue;
+     for(let x=1;x<W-1;x++)for(let k=0;k<3;k++){
+        let i=(x+y*W)*4+k;
+        let mean=(soft[i-4]+soft[i+4]+soft[i-4*W]+soft[i+4*W])*0.25;
+        out[i]+=mix*(mean-soft[i])*.88
+     }
+   }
+   c.putImageData(image,0,0);return out
+ }
+ return render
+}
+
+const picture=document.querySelector('canvas'),paint=secondBloom(picture);
+let raf=0;let running=!matchMedia('(prefers-reduced-motion: reduce)').matches,time=0,last=0,prev=-1;
+function frame(now){
+ if(!running||document.hidden)return;
+ if(last)time=(time+Math.min(125,now-last))%10000;
+ last=now;
+ const k=Math.floor(time*24/1000);
+ if(k!==prev){paint(k/24);prev=k}
+ raf=requestAnimationFrame(frame)
+}
+function play(){
+ cancelAnimationFrame(raf);
+ last=0;
+ picture.setAttribute('aria-pressed',String(running));
+ if(running)raf=requestAnimationFrame(frame)
+}
+function toggle(){running=!running;play()}
+picture.onclick=toggle;
+document.addEventListener('keydown',e=>{
+ if(e.repeat)return;
+ if(e.key===' '||e.key==='Enter'){e.preventDefault();toggle()}
+ if(e.key.toLowerCase()==='f'){
+ if(document.fullscreenElement)document.exitFullscreen();else document.documentElement.requestFullscreen?.()
+ }
+});
+document.addEventListener('visibilitychange',()=>{if(!document.hidden)play()});
+paint(0);play();
+</script></body></html>
